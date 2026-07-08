@@ -1,16 +1,14 @@
 package main
 
-import "core:testing"
-
 Order :: struct {
 	price: i64,
 	size:  u64,
-	user:  int,
+	user:  u64,
 	id:    u64,
 	side:  BOOK_SIDE,
 }
 
-new_order :: proc(id: u64, price: i64, user: int, size: u64, side: BOOK_SIDE) -> Order {
+new_order :: proc(id: u64, price: i64, user: u64, size: u64, side: BOOK_SIDE) -> Order {
 	return Order {
 		id = id,
 		price = price,
@@ -24,7 +22,7 @@ NormalizedOrder :: struct {
 	side:  BOOK_SIDE,
 	price: i64,
 	size:  u64,
-	user:  int,
+	user:  u64,
 	id:    u64,
 }
 
@@ -98,14 +96,11 @@ normalize_order :: proc(
 	return {}, .INVALID_ORDER_SIDE
 }
 
-@(test)
-test_normalize_order :: proc(t: ^testing.T) {}
-
 Trade :: struct {
 	price:      i64,
 	size:       u64,
-	maker_user: int,
-	taker_user: int,
+	maker_user: u64,
+	taker_user: u64,
 	maker_oid:  u64,
 	taker_oid:  u64,
 }

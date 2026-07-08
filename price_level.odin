@@ -34,7 +34,7 @@ deactivate_price_level :: proc(pl: ^PriceLevel) {
 	pl.orders = DoublyLL{}
 }
 
-add_order :: proc(pl: ^PriceLevel, id: u64, user: int, size: u64, side: BOOK_SIDE) {
+add_order :: proc(pl: ^PriceLevel, id: u64, user: u64, size: u64, side: BOOK_SIDE) {
 	order := new_order(id, pl.price, user, size, side)
 	idx := append_node(&pl.orders, order)
 	pl.oid_ll_idx[order.id] = idx

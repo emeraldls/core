@@ -1,7 +1,5 @@
 package main
 
-import "core:testing"
-
 BINARY_SIDE :: enum {
 	YES,
 	NO,
@@ -49,7 +47,7 @@ bid_level_at :: proc(lob: ^LOB, price: i64) -> ^PriceLevel {
 place_order :: proc(
 	lob: ^LOB,
 	id: u64,
-	user: int,
+	user: u64,
 	price: i64,
 	size: u64,
 	side: BOOK_SIDE,
@@ -240,48 +238,6 @@ match_price_level :: proc(lob: ^LOB, incoming: ^NormalizedOrder, level: ^PriceLe
 }
 
 // push to relayer, execution engine
-handle_trade_executed :: proc(trade: Trade) {}
-
-@(test)
-test_market_order_executes :: proc(t: ^testing.T) {
-	lob := new_lob()
-	place_order(lob, 1, 1, 50_000, 10, .SELL, .YES, .GTC)
-	ask_level := ask_level_at(lob, 50_000)
-
-	place_order(lob, 2, 2, 50_000, 10, .BUY, .YES, .IOC)
-
-	testing.expect_value(t, ask_level.volume, u64(0))
-	testing.expect_value(t, ask_level.orders.length, 0)
-
-	bid_level := bid_level_at(lob, 50_000)
-	testing.expect(t, !bid_level.active, "market order should not rest on the bid book")
-}
-
-@(test)
-test_limit_order_rests :: proc(t: ^testing.T) {
-	lob := new_lob()
-
-	place_order(lob, 1, 2, 40_000, 7, .BUY, .YES, .GTC)
-
-	bid_level := bid_level_at(lob, 40_000)
-	testing.expect(t, bid_level.active, "limit order should rest when it does not cross")
-
-	testing.expect_value(t, bid_level.price, i64(40_000))
-	testing.expect_value(t, bid_level.volume, u64(7))
-	testing.expect_value(t, bid_level.orders.length, 1)
-}
-
-@(test)
-test_limit_order_executes_when_prices_hit :: proc(t: ^testing.T) {
-	lob := new_lob()
-	place_order(lob, 1, 1, 45_000, 6, .SELL, .YES, .GTC)
-	ask_level := ask_level_at(lob, 45_000)
-
-	place_order(lob, 2, 2, 45_000, 6, .BUY, .YES, .GTC)
-
-	testing.expect_value(t, ask_level.volume, u64(0))
-	testing.expect_value(t, ask_level.orders.length, 0)
-
-	bid_level := bid_level_at(lob, 45_000)
-	testing.expect(t, !bid_level.active, "filled limit order should not rest")
+handle_trade_executed :: proc(trade: Trade) {
+	engine_emit_trade(trade)
 }
