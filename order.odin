@@ -29,6 +29,7 @@ NormalizedOrder :: struct {
 }
 
 PRICE_SCALE :: i64(100000) // 1.0
+PRICE_LEVEL_COUNT :: 100000
 MIN_PRICE :: i64(1)
 MAX_PRICE :: i64(PRICE_SCALE - 1)
 

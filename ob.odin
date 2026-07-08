@@ -21,8 +21,8 @@ ORDER_TYPE :: enum {
 // a single orderbok handles both YES & No, at each level, the equivalent now in uI is just 1-yes
 
 LOB :: struct {
-	ask_levels: map[i64]^PriceLevel,
-	bid_levels: map[i64]^PriceLevel,
+	ask_levels: [PRICE_LEVEL_COUNT]PriceLevel,
+	bid_levels: [PRICE_LEVEL_COUNT]PriceLevel,
 
 	//
 	ask:        ^MinHeap,
@@ -31,13 +31,19 @@ LOB :: struct {
 
 new_lob :: proc() -> ^LOB {
 	lob := new(LOB)
-	lob.ask_levels = make(map[i64]^PriceLevel)
-	lob.bid_levels = make(map[i64]^PriceLevel)
 
 	lob.ask = new_min_heap()
 	lob.bid = new_max_heap()
 
 	return lob
+}
+
+ask_level_at :: proc(lob: ^LOB, price: i64) -> ^PriceLevel {
+	return &lob.ask_levels[int(price)]
+}
+
+bid_level_at :: proc(lob: ^LOB, price: i64) -> ^PriceLevel {
+	return &lob.bid_levels[int(price)]
 }
 
 place_order :: proc(
@@ -78,7 +84,7 @@ place_order :: proc(
 				}
 
 				if best_ask.volume == 0 {
-					delete_key(&lob.ask_levels, best_ask.price)
+					deactivate_price_level(best_ask)
 					remove_best_ask(lob.ask)
 					continue
 				}
@@ -90,22 +96,21 @@ place_order :: proc(
 				match_price_level(lob, &order, best_ask)
 
 				if best_ask.volume == 0 {
-					delete_key(&lob.ask_levels, best_ask.price)
+					deactivate_price_level(best_ask)
 					remove_best_ask(lob.ask)
 				}
 			}
 
 			if order.size > 0 {
-				level, exists := lob.bid_levels[order.price]
-				if exists {
+				level := bid_level_at(lob, order.price)
+				if level.active {
 					add_order(level, order.id, order.user, order.size, order.side)
 					return nil
 				}
 
-				level = new_price_level(order.price)
+				init_price_level(level, order.price)
 				add_order(level, order.id, order.user, order.size, order.side)
 
-				lob.bid_levels[order.price] = level
 				add_bid_price(lob.bid, level)
 			}
 
@@ -117,7 +122,7 @@ place_order :: proc(
 				}
 
 				if best_bid.volume == 0 {
-					delete_key(&lob.bid_levels, best_bid.price)
+					deactivate_price_level(best_bid)
 					remove_best_bid(lob.bid)
 					continue
 				}
@@ -129,22 +134,21 @@ place_order :: proc(
 				match_price_level(lob, &order, best_bid)
 
 				if best_bid.volume == 0 {
-					delete_key(&lob.bid_levels, best_bid.price)
+					deactivate_price_level(best_bid)
 					remove_best_bid(lob.bid)
 				}
 			}
 
 			if order.size > 0 {
-				level, exists := lob.ask_levels[order.price]
-				if exists {
+				level := ask_level_at(lob, order.price)
+				if level.active {
 					add_order(level, order.id, order.user, order.size, order.side)
 					return nil
 				}
 
-				level = new_price_level(order.price)
+				init_price_level(level, order.price)
 				add_order(level, order.id, order.user, order.size, order.side)
 
-				lob.ask_levels[order.price] = level
 				add_ask_price(lob.ask, level)
 			}
 		}
@@ -159,7 +163,7 @@ place_order :: proc(
 				}
 
 				if best_ask.volume == 0 {
-					delete_key(&lob.ask_levels, best_ask.price)
+					deactivate_price_level(best_ask)
 					remove_best_ask(lob.ask)
 					continue
 				}
@@ -167,7 +171,7 @@ place_order :: proc(
 				match_price_level(lob, &order, best_ask)
 
 				if best_ask.volume == 0 {
-					delete_key(&lob.ask_levels, best_ask.price)
+					deactivate_price_level(best_ask)
 					remove_best_ask(lob.ask)
 				}
 			}
@@ -179,7 +183,7 @@ place_order :: proc(
 				}
 
 				if best_bid.volume == 0 {
-					delete_key(&lob.bid_levels, best_bid.price)
+					deactivate_price_level(best_bid)
 					remove_best_bid(lob.bid)
 					continue
 				}
@@ -187,7 +191,7 @@ place_order :: proc(
 				match_price_level(lob, &order, best_bid)
 
 				if best_bid.volume == 0 {
-					delete_key(&lob.bid_levels, best_bid.price)
+					deactivate_price_level(best_bid)
 					remove_best_bid(lob.bid)
 				}
 			}
@@ -230,7 +234,7 @@ match_price_level :: proc(lob: ^LOB, incoming: ^NormalizedOrder, level: ^PriceLe
 
 		if resting.size == 0 {
 			delete_key(&level.oid_ll_idx, resting.id)
-			ll_pop_front(level.orders)
+			ll_pop_front(&level.orders)
 		}
 	}
 }
@@ -242,15 +246,15 @@ handle_trade_executed :: proc(trade: Trade) {}
 test_market_order_executes :: proc(t: ^testing.T) {
 	lob := new_lob()
 	place_order(lob, 1, 1, 50_000, 10, .SELL, .YES, .GTC)
-	ask_level := lob.ask_levels[50_000]
+	ask_level := ask_level_at(lob, 50_000)
 
 	place_order(lob, 2, 2, 50_000, 10, .BUY, .YES, .IOC)
 
 	testing.expect_value(t, ask_level.volume, u64(0))
 	testing.expect_value(t, ask_level.orders.length, 0)
 
-	_, bid_exists := lob.bid_levels[50_000]
-	testing.expect(t, !bid_exists, "market order should not rest on the bid book")
+	bid_level := bid_level_at(lob, 50_000)
+	testing.expect(t, !bid_level.active, "market order should not rest on the bid book")
 }
 
 @(test)
@@ -259,11 +263,8 @@ test_limit_order_rests :: proc(t: ^testing.T) {
 
 	place_order(lob, 1, 2, 40_000, 7, .BUY, .YES, .GTC)
 
-	bid_level, bid_exists := lob.bid_levels[40_000]
-	testing.expect(t, bid_exists, "limit order should rest when it does not cross")
-	if !bid_exists {
-		return
-	}
+	bid_level := bid_level_at(lob, 40_000)
+	testing.expect(t, bid_level.active, "limit order should rest when it does not cross")
 
 	testing.expect_value(t, bid_level.price, i64(40_000))
 	testing.expect_value(t, bid_level.volume, u64(7))
@@ -274,13 +275,13 @@ test_limit_order_rests :: proc(t: ^testing.T) {
 test_limit_order_executes_when_prices_hit :: proc(t: ^testing.T) {
 	lob := new_lob()
 	place_order(lob, 1, 1, 45_000, 6, .SELL, .YES, .GTC)
-	ask_level := lob.ask_levels[45_000]
+	ask_level := ask_level_at(lob, 45_000)
 
 	place_order(lob, 2, 2, 45_000, 6, .BUY, .YES, .GTC)
 
 	testing.expect_value(t, ask_level.volume, u64(0))
 	testing.expect_value(t, ask_level.orders.length, 0)
 
-	_, bid_exists := lob.bid_levels[45_000]
-	testing.expect(t, !bid_exists, "filled limit order should not rest")
+	bid_level := bid_level_at(lob, 45_000)
+	testing.expect(t, !bid_level.active, "filled limit order should not rest")
 }

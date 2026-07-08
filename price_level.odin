@@ -2,9 +2,10 @@ package main
 
 PriceLevel :: struct {
 	price:      i64,
-	orders:     ^DoublyLL,
+	orders:     DoublyLL,
 	oid_ll_idx: map[u64]^Node,
 	volume:     u64,
+	active:     bool,
 }
 
 reduce_volume :: proc(pl: ^PriceLevel, amount: u64) {
@@ -16,19 +17,26 @@ reduce_volume :: proc(pl: ^PriceLevel, amount: u64) {
 	pl.volume -= amount
 }
 
-new_price_level :: proc(price: i64) -> ^PriceLevel {
-	pl := new(PriceLevel)
-	pl.orders = new_d_linked_list()
+init_price_level :: proc(pl: ^PriceLevel, price: i64) {
 	pl.price = price
-	pl.oid_ll_idx = make(map[u64]^Node, 0)
+	pl.orders = DoublyLL{}
 	pl.volume = 0
+	pl.active = true
 
-	return pl
+	if pl.oid_ll_idx == nil {
+		pl.oid_ll_idx = make(map[u64]^Node, 0)
+	}
+}
+
+deactivate_price_level :: proc(pl: ^PriceLevel) {
+	pl.active = false
+	pl.volume = 0
+	pl.orders = DoublyLL{}
 }
 
 add_order :: proc(pl: ^PriceLevel, id: u64, user: int, size: u64, side: BOOK_SIDE) {
 	order := new_order(id, pl.price, user, size, side)
-	idx := append_node(pl.orders, order)
+	idx := append_node(&pl.orders, order)
 	pl.oid_ll_idx[order.id] = idx
 	pl.volume += size
 }
@@ -39,7 +47,13 @@ cancel_order :: proc(pl: ^PriceLevel, oid: u64) -> bool {
 		return false
 	}
 
-	delete_node(pl.orders, node)
+	if node.order.size > pl.volume {
+		pl.volume = 0
+	} else {
+		pl.volume -= node.order.size
+	}
+
+	delete_node(&pl.orders, node)
 
 	delete_key(&pl.oid_ll_idx, oid)
 	return true
