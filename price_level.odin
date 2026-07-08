@@ -1,11 +1,10 @@
 package main
 
 PriceLevel :: struct {
-	price:      i64,
-	orders:     DoublyLL,
-	oid_ll_idx: map[u64]^Node,
-	volume:     u64,
-	active:     bool,
+	price:  i64,
+	orders: DoublyLL,
+	volume: u64,
+	active: bool,
 }
 
 reduce_volume :: proc(pl: ^PriceLevel, amount: u64) {
@@ -22,10 +21,6 @@ init_price_level :: proc(pl: ^PriceLevel, price: i64) {
 	pl.orders = DoublyLL{}
 	pl.volume = 0
 	pl.active = true
-
-	if pl.oid_ll_idx == nil {
-		pl.oid_ll_idx = make(map[u64]^Node, 0)
-	}
 }
 
 deactivate_price_level :: proc(pl: ^PriceLevel) {
@@ -34,16 +29,31 @@ deactivate_price_level :: proc(pl: ^PriceLevel) {
 	pl.orders = DoublyLL{}
 }
 
-add_order :: proc(pl: ^PriceLevel, id: u64, user: u64, size: u64, side: BOOK_SIDE) {
+add_order :: proc(lob: ^LOB, pl: ^PriceLevel, id: u64, user: u64, size: u64, side: BOOK_SIDE) -> ORDER_ERROR {
 	order := new_order(id, pl.price, user, size, side)
-	idx := append_node(&pl.orders, order)
-	pl.oid_ll_idx[order.id] = idx
+	node := alloc_order_node(lob, order, pl)
+	if node == nil {
+		return .ORDER_BOOK_FULL
+	}
+
+	if !order_index_put(lob, order.id, node) {
+		release_order_node(lob, node)
+		return .DUPLICATE_ORDER_ID
+	}
+
+	append_node(&pl.orders, node)
 	pl.volume += size
+	return nil
 }
 
-cancel_order :: proc(pl: ^PriceLevel, oid: u64) -> bool {
-	node, exists := pl.oid_ll_idx[oid]
+cancel_order :: proc(lob: ^LOB, oid: u64) -> bool {
+	node, exists := order_index_get(lob, oid)
 	if !exists {
+		return false
+	}
+
+	pl := node.level
+	if pl == nil {
 		return false
 	}
 
@@ -53,8 +63,9 @@ cancel_order :: proc(pl: ^PriceLevel, oid: u64) -> bool {
 		pl.volume -= node.order.size
 	}
 
-	delete_node(&pl.orders, node)
+	detach_node(&pl.orders, node)
 
-	delete_key(&pl.oid_ll_idx, oid)
+	order_index_delete(lob, oid)
+	release_order_node(lob, node)
 	return true
 }

@@ -15,22 +15,22 @@ new_d_linked_list :: proc() -> ^DoublyLL {
 	return ll
 }
 
-append_node :: proc(ll: ^DoublyLL, o: Order) -> ^Node {
-	node := new_node(o)
+append_node :: proc(ll: ^DoublyLL, node: ^Node) {
+	node.prev = nil
+	node.next = nil
 	ll.length += 1
 	if ll.tail == nil {
 		ll.head = node
 		ll.tail = node
-		return node
+		return
 	}
 
 	node.prev = ll.tail
 	ll.tail.next = node
 	ll.tail = node
-	return node
 }
 
-delete_node :: proc(ll: ^DoublyLL, node: ^Node) {
+detach_node :: proc(ll: ^DoublyLL, node: ^Node) {
 	if node == nil {
 		return
 	}
@@ -48,12 +48,13 @@ delete_node :: proc(ll: ^DoublyLL, node: ^Node) {
 	}
 
 	ll.length -= 1
-	free(node)
+	node.prev = nil
+	node.next = nil
 }
 
-ll_pop_front :: proc(ll: ^DoublyLL) {
+ll_pop_front :: proc(ll: ^DoublyLL) -> ^Node {
 	if ll.head == nil {
-		return
+		return nil
 	}
 
 	old_head := ll.head
@@ -67,20 +68,16 @@ ll_pop_front :: proc(ll: ^DoublyLL) {
 
 	ll.length -= 1
 
-	free(old_head)
+	old_head.prev = nil
+	old_head.next = nil
+	return old_head
 }
 
 
 Node :: struct {
-	order: Order,
-	prev:  ^Node,
-	next:  ^Node,
-}
-
-new_node :: proc(order: Order) -> ^Node {
-	node := new(Node)
-	node.prev = nil
-	node.next = nil
-	node.order = order
-	return node
+	order:    Order,
+	level:    ^PriceLevel,
+	pool_idx: int,
+	prev:     ^Node,
+	next:     ^Node,
 }

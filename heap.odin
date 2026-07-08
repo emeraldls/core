@@ -1,18 +1,18 @@
 package main
 
 MinHeap :: struct {
-	prices: [dynamic]^PriceLevel,
-}
-
-new_min_heap :: proc() -> ^MinHeap {
-	heap := new(MinHeap)
-	heap.prices = make([dynamic]^PriceLevel, 0, 10)
-	return heap
+	prices: [PRICE_LEVEL_COUNT]^PriceLevel,
+	length: int,
 }
 
 add_ask_price :: proc(heap: ^MinHeap, level: ^PriceLevel) {
-	append(&heap.prices, level)
-	i := len(heap.prices) - 1
+	if heap.length >= PRICE_LEVEL_COUNT {
+		return
+	}
+
+	i := heap.length
+	heap.prices[i] = level
+	heap.length += 1
 
 	for i > 0 {
 		parent := (i - 1) / 2
@@ -28,7 +28,7 @@ add_ask_price :: proc(heap: ^MinHeap, level: ^PriceLevel) {
 }
 
 best_ask_level :: proc(h: ^MinHeap) -> ^PriceLevel {
-	if len(h.prices) == 0 {
+	if h.length == 0 {
 		return nil
 	}
 
@@ -36,13 +36,14 @@ best_ask_level :: proc(h: ^MinHeap) -> ^PriceLevel {
 }
 
 remove_best_ask :: proc(heap: ^MinHeap) {
-	if len(heap.prices) == 0 {
+	if heap.length == 0 {
 		return
 	}
 
-	max_pricel := heap.prices[len(heap.prices) - 1]
-	pop(&heap.prices)
-	if len(heap.prices) == 0 {
+	max_pricel := heap.prices[heap.length - 1]
+	heap.prices[heap.length - 1] = nil
+	heap.length -= 1
+	if heap.length == 0 {
 		return
 	}
 
@@ -55,11 +56,11 @@ remove_best_ask :: proc(heap: ^MinHeap) {
 
 		best := index
 
-		if left < len(heap.prices) && heap.prices[left].price < heap.prices[best].price {
+		if left < heap.length && heap.prices[left].price < heap.prices[best].price {
 			best = left
 		}
 
-		if right < len(heap.prices) && heap.prices[right].price < heap.prices[best].price {
+		if right < heap.length && heap.prices[right].price < heap.prices[best].price {
 			best = right
 		}
 
@@ -73,18 +74,18 @@ remove_best_ask :: proc(heap: ^MinHeap) {
 }
 
 MaxHeap :: struct {
-	prices: [dynamic]^PriceLevel,
-}
-
-new_max_heap :: proc() -> ^MaxHeap {
-	heap := new(MaxHeap)
-	heap.prices = make([dynamic]^PriceLevel, 0, 10)
-	return heap
+	prices: [PRICE_LEVEL_COUNT]^PriceLevel,
+	length: int,
 }
 
 add_bid_price :: proc(heap: ^MaxHeap, level: ^PriceLevel) {
-	append(&heap.prices, level)
-	i := len(heap.prices) - 1
+	if heap.length >= PRICE_LEVEL_COUNT {
+		return
+	}
+
+	i := heap.length
+	heap.prices[i] = level
+	heap.length += 1
 
 	for i > 0 {
 		parent := (i - 1) / 2
@@ -100,7 +101,7 @@ add_bid_price :: proc(heap: ^MaxHeap, level: ^PriceLevel) {
 }
 
 best_bid_level :: proc(h: ^MaxHeap) -> ^PriceLevel {
-	if len(h.prices) == 0 {
+	if h.length == 0 {
 		return nil
 	}
 
@@ -108,13 +109,14 @@ best_bid_level :: proc(h: ^MaxHeap) -> ^PriceLevel {
 }
 
 remove_best_bid :: proc(heap: ^MaxHeap) {
-	if len(heap.prices) == 0 {
+	if heap.length == 0 {
 		return
 	}
 
-	lowest_bid := heap.prices[len(heap.prices) - 1]
-	pop(&heap.prices)
-	if len(heap.prices) == 0 {
+	lowest_bid := heap.prices[heap.length - 1]
+	heap.prices[heap.length - 1] = nil
+	heap.length -= 1
+	if heap.length == 0 {
 		return
 	}
 
@@ -126,11 +128,11 @@ remove_best_bid :: proc(heap: ^MaxHeap) {
 
 		biggest := idx
 
-		if left < len(heap.prices) && heap.prices[left].price > heap.prices[biggest].price {
+		if left < heap.length && heap.prices[left].price > heap.prices[biggest].price {
 			biggest = left
 		}
 
-		if right < len(heap.prices) && heap.prices[right].price > heap.prices[biggest].price {
+		if right < heap.length && heap.prices[right].price > heap.prices[biggest].price {
 			biggest = right
 		}
 

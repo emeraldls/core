@@ -49,7 +49,10 @@ type Engine struct {
 	module  api.Module
 
 	placeOrder     api.Function
+	cancelOrder    api.Function
 	tradeEventSize api.Function
+	reset          api.Function
+	callStack      [7]uint64
 
 	OnTrade func(TradeEvent)
 }
@@ -73,7 +76,11 @@ func Start(ctx context.Context, wasmPath string, onTrade func(TradeEvent)) (*Eng
 
 	if _, err := runtime.NewHostModuleBuilder("env").
 		NewFunctionBuilder().
-		WithFunc(e.goHandleTradeExecuted).
+		WithGoModuleFunction(
+			api.GoModuleFunc(e.goHandleTradeExecutedStack),
+			[]api.ValueType{api.ValueTypeI32, api.ValueTypeI32},
+			nil,
+		).
 		Export("go_handle_trade_executed").
 		Instantiate(ctx); err != nil {
 		_ = runtime.Close(ctx)
@@ -88,15 +95,25 @@ func Start(ctx context.Context, wasmPath string, onTrade func(TradeEvent)) (*Eng
 
 	e.module = module
 	e.placeOrder = module.ExportedFunction("engine_place_order")
+	e.cancelOrder = module.ExportedFunction("engine_cancel_order")
 	e.tradeEventSize = module.ExportedFunction("engine_trade_event_size")
+	e.reset = module.ExportedFunction("engine_reset")
 
 	if e.placeOrder == nil {
 		_ = runtime.Close(ctx)
 		return nil, fmt.Errorf("missing wasm export: engine_place_order")
 	}
+	if e.cancelOrder == nil {
+		_ = runtime.Close(ctx)
+		return nil, fmt.Errorf("missing wasm export: engine_cancel_order")
+	}
 	if e.tradeEventSize == nil {
 		_ = runtime.Close(ctx)
 		return nil, fmt.Errorf("missing wasm export: engine_trade_event_size")
+	}
+	if e.reset == nil {
+		_ = runtime.Close(ctx)
+		return nil, fmt.Errorf("missing wasm export: engine_reset")
 	}
 
 	initFn := module.ExportedFunction("engine_init")
@@ -104,7 +121,7 @@ func Start(ctx context.Context, wasmPath string, onTrade func(TradeEvent)) (*Eng
 		_ = runtime.Close(ctx)
 		return nil, fmt.Errorf("missing wasm export: engine_init")
 	}
-	if _, err := initFn.Call(ctx); err != nil {
+	if err := initFn.CallWithStack(ctx, nil); err != nil {
 		_ = runtime.Close(ctx)
 		return nil, fmt.Errorf("engine init: %w", err)
 	}
@@ -126,6 +143,13 @@ func (e *Engine) Close(ctx context.Context) error {
 	return e.runtime.Close(ctx)
 }
 
+func (e *Engine) Reset(ctx context.Context) error {
+	if err := e.reset.CallWithStack(ctx, nil); err != nil {
+		return fmt.Errorf("engine reset: %w", err)
+	}
+	return nil
+}
+
 func (e *Engine) PlaceOrder(
 	ctx context.Context,
 	id uint64,
@@ -136,31 +160,42 @@ func (e *Engine) PlaceOrder(
 	binarySide BinarySide,
 	orderType OrderType,
 ) (int32, error) {
-	results, err := e.placeOrder.Call(
-		ctx,
-		id,
-		user,
-		uint64(price),
-		size,
-		uint64(side),
-		uint64(binarySide),
-		uint64(orderType),
-	)
-	if err != nil {
+	stack := e.callStack[:]
+	stack[0] = id
+	stack[1] = user
+	stack[2] = uint64(price)
+	stack[3] = size
+	stack[4] = uint64(side)
+	stack[5] = uint64(binarySide)
+	stack[6] = uint64(orderType)
+	if err := e.placeOrder.CallWithStack(ctx, stack); err != nil {
 		return 0, fmt.Errorf("engine place order: %w", err)
 	}
-	return int32(results[0]), nil
+	return int32(stack[0]), nil
+}
+
+func (e *Engine) CancelOrder(ctx context.Context, id uint64) (int32, error) {
+	stack := e.callStack[:1]
+	stack[0] = id
+	if err := e.cancelOrder.CallWithStack(ctx, stack); err != nil {
+		return 0, fmt.Errorf("engine cancel order: %w", err)
+	}
+	return int32(stack[0]), nil
 }
 
 func (e *Engine) TradeEventSize(ctx context.Context) (int32, error) {
-	results, err := e.tradeEventSize.Call(ctx)
-	if err != nil {
+	stack := e.callStack[:1]
+	stack[0] = 0
+	if err := e.tradeEventSize.CallWithStack(ctx, stack); err != nil {
 		return 0, fmt.Errorf("engine trade event size: %w", err)
 	}
-	return int32(results[0]), nil
+	return int32(stack[0]), nil
 }
 
-func (e *Engine) goHandleTradeExecuted(ctx context.Context, module api.Module, ptr uint32, size uint32) {
+func (e *Engine) goHandleTradeExecutedStack(ctx context.Context, module api.Module, stack []uint64) {
+	ptr := api.DecodeU32(stack[0])
+	size := api.DecodeU32(stack[1])
+
 	if size != TradeEventSize {
 		return
 	}

@@ -6,6 +6,9 @@ ENGINE_OK :: i32(0)
 ENGINE_ERR_INVALID_ORDER_SIZE :: i32(1)
 ENGINE_ERR_INVALID_ORDER_PRICE :: i32(2)
 ENGINE_ERR_INVALID_ORDER_SIDE :: i32(3)
+ENGINE_ERR_DUPLICATE_ORDER_ID :: i32(4)
+ENGINE_ERR_ORDER_BOOK_FULL :: i32(5)
+ENGINE_ERR_ORDER_NOT_FOUND :: i32(6)
 
 TradeEvent :: struct {
 	price:      i64,
@@ -43,6 +46,10 @@ engine_error_code :: proc(err: ORDER_ERROR) -> i32 {
 		return ENGINE_ERR_INVALID_ORDER_PRICE
 	case .INVALID_ORDER_SIDE:
 		return ENGINE_ERR_INVALID_ORDER_SIDE
+	case .DUPLICATE_ORDER_ID:
+		return ENGINE_ERR_DUPLICATE_ORDER_ID
+	case .ORDER_BOOK_FULL:
+		return ENGINE_ERR_ORDER_BOOK_FULL
 	}
 
 	return ENGINE_ERR_INVALID_ORDER_SIDE
@@ -51,7 +58,23 @@ engine_error_code :: proc(err: ORDER_ERROR) -> i32 {
 @(export)
 engine_init :: proc "c" () {
 	context = runtime.default_context()
-	engine_lob = new_lob()
+	if engine_lob == nil {
+		engine_lob = new_lob()
+		return
+	}
+
+	reset_lob(engine_lob)
+}
+
+@(export)
+engine_reset :: proc "c" () {
+	context = runtime.default_context()
+	if engine_lob == nil {
+		engine_lob = new_lob()
+		return
+	}
+
+	reset_lob(engine_lob)
 }
 
 @(export)
@@ -81,6 +104,21 @@ engine_place_order :: proc "c" (
 	}
 
 	return ENGINE_OK
+}
+
+@(export)
+engine_cancel_order :: proc "c" (id: u64) -> i32 {
+	context = runtime.default_context()
+
+	if engine_lob == nil {
+		return ENGINE_ERR_ORDER_NOT_FOUND
+	}
+
+	if cancel_order(engine_lob, id) {
+		return ENGINE_OK
+	}
+
+	return ENGINE_ERR_ORDER_NOT_FOUND
 }
 
 @(export)

@@ -22,18 +22,28 @@ LOB :: struct {
 	ask_levels: [PRICE_LEVEL_COUNT]PriceLevel,
 	bid_levels: [PRICE_LEVEL_COUNT]PriceLevel,
 
-	//
-	ask:        ^MinHeap,
-	bid:        ^MaxHeap,
+	ask: MinHeap,
+	bid: MaxHeap,
+
+	nodes:             [MAX_RESTING_ORDERS]Node,
+	next_node_idx:     int,
+	free_node_indices: [MAX_RESTING_ORDERS]int,
+	free_node_count:   int,
+	order_index:       [ORDER_INDEX_CAPACITY]OrderIndexEntry,
 }
 
 new_lob :: proc() -> ^LOB {
 	lob := new(LOB)
 
-	lob.ask = new_min_heap()
-	lob.bid = new_max_heap()
-
 	return lob
+}
+
+reset_lob :: proc(lob: ^LOB) {
+	if lob == nil {
+		return
+	}
+
+	lob^ = LOB{}
 }
 
 ask_level_at :: proc(lob: ^LOB, price: i64) -> ^PriceLevel {
@@ -71,19 +81,23 @@ place_order :: proc(
 		return err
 	}
 
+	if _, exists := order_index_get(lob, order.id); exists {
+		return .DUPLICATE_ORDER_ID
+	}
+
 	#partial switch type {
 	case .GTC:
 		switch order.side {
 		case .BUY:
 			for order.size > 0 {
-				best_ask := best_ask_level(lob.ask)
+				best_ask := best_ask_level(&lob.ask)
 				if best_ask == nil {
 					break
 				}
 
 				if best_ask.volume == 0 {
 					deactivate_price_level(best_ask)
-					remove_best_ask(lob.ask)
+					remove_best_ask(&lob.ask)
 					continue
 				}
 
@@ -95,33 +109,36 @@ place_order :: proc(
 
 				if best_ask.volume == 0 {
 					deactivate_price_level(best_ask)
-					remove_best_ask(lob.ask)
+					remove_best_ask(&lob.ask)
 				}
 			}
 
 			if order.size > 0 {
 				level := bid_level_at(lob, order.price)
 				if level.active {
-					add_order(level, order.id, order.user, order.size, order.side)
-					return nil
+					return add_order(lob, level, order.id, order.user, order.size, order.side)
 				}
 
 				init_price_level(level, order.price)
-				add_order(level, order.id, order.user, order.size, order.side)
+				err := add_order(lob, level, order.id, order.user, order.size, order.side)
+				if err != nil {
+					deactivate_price_level(level)
+					return err
+				}
 
-				add_bid_price(lob.bid, level)
+				add_bid_price(&lob.bid, level)
 			}
 
 		case .SELL:
 			for order.size > 0 {
-				best_bid := best_bid_level(lob.bid)
+				best_bid := best_bid_level(&lob.bid)
 				if best_bid == nil {
 					break
 				}
 
 				if best_bid.volume == 0 {
 					deactivate_price_level(best_bid)
-					remove_best_bid(lob.bid)
+					remove_best_bid(&lob.bid)
 					continue
 				}
 
@@ -133,21 +150,24 @@ place_order :: proc(
 
 				if best_bid.volume == 0 {
 					deactivate_price_level(best_bid)
-					remove_best_bid(lob.bid)
+					remove_best_bid(&lob.bid)
 				}
 			}
 
 			if order.size > 0 {
 				level := ask_level_at(lob, order.price)
 				if level.active {
-					add_order(level, order.id, order.user, order.size, order.side)
-					return nil
+					return add_order(lob, level, order.id, order.user, order.size, order.side)
 				}
 
 				init_price_level(level, order.price)
-				add_order(level, order.id, order.user, order.size, order.side)
+				err := add_order(lob, level, order.id, order.user, order.size, order.side)
+				if err != nil {
+					deactivate_price_level(level)
+					return err
+				}
 
-				add_ask_price(lob.ask, level)
+				add_ask_price(&lob.ask, level)
 			}
 		}
 		break
@@ -155,14 +175,14 @@ place_order :: proc(
 		switch order.side {
 		case .BUY:
 			for order.size > 0 {
-				best_ask := best_ask_level(lob.ask)
+				best_ask := best_ask_level(&lob.ask)
 				if best_ask == nil {
 					return nil
 				}
 
 				if best_ask.volume == 0 {
 					deactivate_price_level(best_ask)
-					remove_best_ask(lob.ask)
+					remove_best_ask(&lob.ask)
 					continue
 				}
 
@@ -170,19 +190,19 @@ place_order :: proc(
 
 				if best_ask.volume == 0 {
 					deactivate_price_level(best_ask)
-					remove_best_ask(lob.ask)
+					remove_best_ask(&lob.ask)
 				}
 			}
 		case .SELL:
 			for order.size > 0 {
-				best_bid := best_bid_level(lob.bid)
+				best_bid := best_bid_level(&lob.bid)
 				if best_bid == nil {
 					return nil
 				}
 
 				if best_bid.volume == 0 {
 					deactivate_price_level(best_bid)
-					remove_best_bid(lob.bid)
+					remove_best_bid(&lob.bid)
 					continue
 				}
 
@@ -190,7 +210,7 @@ place_order :: proc(
 
 				if best_bid.volume == 0 {
 					deactivate_price_level(best_bid)
-					remove_best_bid(lob.bid)
+					remove_best_bid(&lob.bid)
 				}
 			}
 		}
@@ -231,8 +251,9 @@ match_price_level :: proc(lob: ^LOB, incoming: ^NormalizedOrder, level: ^PriceLe
 		level.volume -= fill_size
 
 		if resting.size == 0 {
-			delete_key(&level.oid_ll_idx, resting.id)
-			ll_pop_front(&level.orders)
+			order_index_delete(lob, resting.id)
+			node := ll_pop_front(&level.orders)
+			release_order_node(lob, node)
 		}
 	}
 }

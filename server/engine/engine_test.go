@@ -45,3 +45,39 @@ func TestEngineEmitsTrade(t *testing.T) {
 		t.Fatalf("unexpected trade: %+v", trade)
 	}
 }
+
+func TestEngineCancelOrder(t *testing.T) {
+	ctx := context.Background()
+	wasmPath := filepath.Join("..", "..", "prediction_engine.wasm")
+
+	var trades []TradeEvent
+	engine, err := Start(ctx, wasmPath, func(trade TradeEvent) {
+		trades = append(trades, trade)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close(ctx)
+
+	if code, err := engine.PlaceOrder(ctx, 1, 1, 50_000, 10, SideSell, BinarySideYes, OrderTypeGTC); err != nil {
+		t.Fatal(err)
+	} else if code != 0 {
+		t.Fatalf("resting order failed: %d", code)
+	}
+
+	if code, err := engine.CancelOrder(ctx, 1); err != nil {
+		t.Fatal(err)
+	} else if code != 0 {
+		t.Fatalf("cancel order failed: %d", code)
+	}
+
+	if code, err := engine.PlaceOrder(ctx, 2, 2, 50_000, 10, SideBuy, BinarySideYes, OrderTypeIOC); err != nil {
+		t.Fatal(err)
+	} else if code != 0 {
+		t.Fatalf("market order failed: %d", code)
+	}
+
+	if len(trades) != 0 {
+		t.Fatalf("expected no trades after cancel, got %d", len(trades))
+	}
+}
