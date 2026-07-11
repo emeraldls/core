@@ -14,7 +14,7 @@ import (
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 )
 
-const RawTradeEventSize = 48
+const RawTradeEventSize = 56
 const TradeEventSize = RawTradeEventSize
 const JournalDirEnv = "JOURNAL_DIR"
 
@@ -24,6 +24,9 @@ var (
 	ErrEmptyClOrdID     = errors.New("empty client order id")
 	ErrDuplicateClOrdID = errors.New("duplicate client order id")
 	ErrUnknownClOrdID   = errors.New("unknown client order id")
+	ErrEmptyMarketID    = errors.New("empty market id")
+	ErrDuplicateMarket  = errors.New("duplicate market id")
+	ErrUnknownMarket    = errors.New("unknown market id")
 )
 
 type Side int32
@@ -49,6 +52,7 @@ const (
 )
 
 type RawTradeEvent struct {
+	BookID    uint64
 	Price     int64
 	Size      uint64
 	MakerUser uint64
@@ -58,6 +62,7 @@ type RawTradeEvent struct {
 }
 
 type TradeEvent struct {
+	BookID      uint64
 	TradeID     uint64
 	TrdMatchID  uint64
 	MakerExecID uint64
@@ -72,6 +77,7 @@ type TradeEvent struct {
 }
 
 type clientOrderKey struct {
+	bookID  uint64
 	user    uint64
 	clOrdID string
 }
@@ -80,13 +86,15 @@ type Engine struct {
 	runtime wazero.Runtime
 	module  api.Module
 
+	createBook     api.Function
 	placeOrder     api.Function
 	cancelOrder    api.Function
 	tradeEventSize api.Function
 	reset          api.Function
-	callStack      [7]uint64
+	callStack      [8]uint64
 
 	ids                 *IDGenerator
+	bookIDByMarketID    map[string]uint64
 	orderIDByClientKey  map[clientOrderKey]uint64
 	journal             *journal.Writer
 	journalCurrentMatch bool
@@ -110,6 +118,7 @@ func Start(ctx context.Context, wasmPath string, onTrade func(TradeEvent)) (*Eng
 	e := &Engine{
 		runtime:            runtime,
 		ids:                NewIDGenerator(IDSeeds{}),
+		bookIDByMarketID:   make(map[string]uint64),
 		orderIDByClientKey: make(map[clientOrderKey]uint64),
 		OnTrade:            onTrade,
 	}
@@ -134,11 +143,16 @@ func Start(ctx context.Context, wasmPath string, onTrade func(TradeEvent)) (*Eng
 	}
 
 	e.module = module
+	e.createBook = module.ExportedFunction("engine_create_book")
 	e.placeOrder = module.ExportedFunction("engine_place_order")
 	e.cancelOrder = module.ExportedFunction("engine_cancel_order")
 	e.tradeEventSize = module.ExportedFunction("engine_trade_event_size")
 	e.reset = module.ExportedFunction("engine_reset")
 
+	if e.createBook == nil {
+		_ = runtime.Close(ctx)
+		return nil, fmt.Errorf("missing wasm export: engine_create_book")
+	}
 	if e.placeOrder == nil {
 		_ = runtime.Close(ctx)
 		return nil, fmt.Errorf("missing wasm export: engine_place_order")
@@ -209,8 +223,49 @@ func (e *Engine) Reset(ctx context.Context) error {
 	return nil
 }
 
+func (e *Engine) CreateBook(ctx context.Context, marketID string) (uint64, int32, error) {
+	if marketID == "" {
+		return 0, 0, ErrEmptyMarketID
+	}
+	if _, exists := e.bookIDByMarketID[marketID]; exists {
+		return 0, 0, ErrDuplicateMarket
+	}
+
+	bookID := e.ids.NewBookID()
+	if err := e.appendJournal(journal.Record{
+		Type:     journal.RecordCreateBook,
+		BookID:   bookID,
+		MarketID: marketID,
+	}); err != nil {
+		return bookID, 0, err
+	}
+
+	code, err := e.CreateBookWithID(ctx, bookID, marketID)
+	return bookID, code, err
+}
+
+func (e *Engine) CreateBookWithID(ctx context.Context, bookID uint64, marketID string) (int32, error) {
+	stack := e.callStack[:1]
+	stack[0] = bookID
+	if err := e.createBook.CallWithStack(ctx, stack); err != nil {
+		return 0, fmt.Errorf("engine create book: %w", err)
+	}
+
+	code := int32(stack[0])
+	if code == 0 && marketID != "" {
+		e.bookIDByMarketID[marketID] = bookID
+	}
+	return code, nil
+}
+
+func (e *Engine) BookIDForMarketID(marketID string) (uint64, bool) {
+	bookID, ok := e.bookIDByMarketID[marketID]
+	return bookID, ok
+}
+
 func (e *Engine) PlaceOrder(
 	ctx context.Context,
+	bookID uint64,
 	id uint64,
 	user uint64,
 	price int64,
@@ -221,13 +276,14 @@ func (e *Engine) PlaceOrder(
 ) (int32, error) {
 	e.callbackErr = nil
 	stack := e.callStack[:]
-	stack[0] = id
-	stack[1] = user
-	stack[2] = uint64(price)
-	stack[3] = size
-	stack[4] = uint64(side)
-	stack[5] = uint64(binarySide)
-	stack[6] = uint64(orderType)
+	stack[0] = bookID
+	stack[1] = id
+	stack[2] = user
+	stack[3] = uint64(price)
+	stack[4] = size
+	stack[5] = uint64(side)
+	stack[6] = uint64(binarySide)
+	stack[7] = uint64(orderType)
 	if err := e.placeOrder.CallWithStack(ctx, stack); err != nil {
 		return 0, fmt.Errorf("engine place order: %w", err)
 	}
@@ -239,6 +295,7 @@ func (e *Engine) PlaceOrder(
 
 func (e *Engine) PlaceClientOrder(
 	ctx context.Context,
+	marketID string,
 	user uint64,
 	clOrdID string,
 	price int64,
@@ -250,8 +307,12 @@ func (e *Engine) PlaceClientOrder(
 	if clOrdID == "" {
 		return 0, 0, ErrEmptyClOrdID
 	}
+	bookID, ok := e.BookIDForMarketID(marketID)
+	if !ok {
+		return 0, 0, ErrUnknownMarket
+	}
 
-	key := clientOrderKey{user: user, clOrdID: clOrdID}
+	key := clientOrderKey{bookID: bookID, user: user, clOrdID: clOrdID}
 	if _, exists := e.orderIDByClientKey[key]; exists {
 		return 0, 0, ErrDuplicateClOrdID
 	}
@@ -259,6 +320,7 @@ func (e *Engine) PlaceClientOrder(
 	orderID := e.ids.NewOrderID()
 	if err := e.appendJournal(journal.Record{
 		Type:       journal.RecordPlaceOrder,
+		BookID:     bookID,
 		OrderID:    orderID,
 		UserID:     user,
 		ClOrdID:    clOrdID,
@@ -272,7 +334,7 @@ func (e *Engine) PlaceClientOrder(
 	}
 
 	e.journalCurrentMatch = true
-	code, err := e.PlaceOrder(ctx, orderID, user, price, size, side, binarySide, orderType)
+	code, err := e.PlaceOrder(ctx, bookID, orderID, user, price, size, side, binarySide, orderType)
 	e.journalCurrentMatch = false
 	if err != nil {
 		return orderID, code, err
@@ -285,28 +347,39 @@ func (e *Engine) PlaceClientOrder(
 	return orderID, code, nil
 }
 
-func (e *Engine) OrderIDForClOrdID(user uint64, clOrdID string) (uint64, bool) {
-	orderID, ok := e.orderIDByClientKey[clientOrderKey{user: user, clOrdID: clOrdID}]
+func (e *Engine) OrderIDForClOrdID(marketID string, user uint64, clOrdID string) (uint64, bool) {
+	bookID, ok := e.BookIDForMarketID(marketID)
+	if !ok {
+		return 0, false
+	}
+	orderID, ok := e.orderIDByClientKey[clientOrderKey{bookID: bookID, user: user, clOrdID: clOrdID}]
 	return orderID, ok
 }
 
-func (e *Engine) CancelOrder(ctx context.Context, id uint64) (int32, error) {
-	stack := e.callStack[:1]
-	stack[0] = id
+func (e *Engine) CancelOrder(ctx context.Context, bookID uint64, id uint64) (int32, error) {
+	stack := e.callStack[:2]
+	stack[0] = bookID
+	stack[1] = id
 	if err := e.cancelOrder.CallWithStack(ctx, stack); err != nil {
 		return 0, fmt.Errorf("engine cancel order: %w", err)
 	}
 	return int32(stack[0]), nil
 }
 
-func (e *Engine) CancelClientOrder(ctx context.Context, user uint64, clOrdID string) (int32, error) {
-	orderID, ok := e.OrderIDForClOrdID(user, clOrdID)
+func (e *Engine) CancelClientOrder(ctx context.Context, marketID string, user uint64, clOrdID string) (int32, error) {
+	bookID, ok := e.BookIDForMarketID(marketID)
+	if !ok {
+		return 0, ErrUnknownMarket
+	}
+
+	orderID, ok := e.OrderIDForClOrdID(marketID, user, clOrdID)
 	if !ok {
 		return 0, ErrUnknownClOrdID
 	}
 
 	if err := e.appendJournal(journal.Record{
 		Type:    journal.RecordCancelOrder,
+		BookID:  bookID,
 		OrderID: orderID,
 		UserID:  user,
 		ClOrdID: clOrdID,
@@ -314,7 +387,7 @@ func (e *Engine) CancelClientOrder(ctx context.Context, user uint64, clOrdID str
 		return 0, err
 	}
 
-	return e.CancelOrder(ctx, orderID)
+	return e.CancelOrder(ctx, bookID, orderID)
 }
 
 func (e *Engine) TradeEventSize(ctx context.Context) (int32, error) {
@@ -340,12 +413,13 @@ func (e *Engine) goHandleTradeExecutedStack(ctx context.Context, module api.Modu
 	}
 
 	raw := RawTradeEvent{
-		Price:     int64(binary.LittleEndian.Uint64(data[0:8])),
-		Size:      binary.LittleEndian.Uint64(data[8:16]),
-		MakerUser: binary.LittleEndian.Uint64(data[16:24]),
-		TakerUser: binary.LittleEndian.Uint64(data[24:32]),
-		MakerOID:  binary.LittleEndian.Uint64(data[32:40]),
-		TakerOID:  binary.LittleEndian.Uint64(data[40:48]),
+		BookID:    binary.LittleEndian.Uint64(data[0:8]),
+		Price:     int64(binary.LittleEndian.Uint64(data[8:16])),
+		Size:      binary.LittleEndian.Uint64(data[16:24]),
+		MakerUser: binary.LittleEndian.Uint64(data[24:32]),
+		TakerUser: binary.LittleEndian.Uint64(data[32:40]),
+		MakerOID:  binary.LittleEndian.Uint64(data[40:48]),
+		TakerOID:  binary.LittleEndian.Uint64(data[48:56]),
 	}
 
 	if e.OnTrade != nil || e.journalCurrentMatch {
@@ -353,6 +427,7 @@ func (e *Engine) goHandleTradeExecutedStack(ctx context.Context, module api.Modu
 		if e.journalCurrentMatch {
 			if err := e.appendJournal(journal.Record{
 				Type:         journal.RecordTrade,
+				BookID:       event.BookID,
 				TradeID:      event.TradeID,
 				TrdMatchID:   event.TrdMatchID,
 				MakerExecID:  event.MakerExecID,

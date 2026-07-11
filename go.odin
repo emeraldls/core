@@ -9,8 +9,12 @@ ENGINE_ERR_INVALID_ORDER_SIDE :: i32(3)
 ENGINE_ERR_DUPLICATE_ORDER_ID :: i32(4)
 ENGINE_ERR_ORDER_BOOK_FULL :: i32(5)
 ENGINE_ERR_ORDER_NOT_FOUND :: i32(6)
+ENGINE_ERR_BOOK_NOT_FOUND :: i32(7)
+ENGINE_ERR_DUPLICATE_BOOK_ID :: i32(8)
+ENGINE_ERR_INVALID_BOOK_ID :: i32(9)
 
 TradeEvent :: struct {
+	book_id:    u64,
 	price:      i64,
 	size:       u64,
 	maker_user: u64,
@@ -19,7 +23,7 @@ TradeEvent :: struct {
 	taker_oid:  u64,
 }
 
-engine_lob: ^LOB
+engine_books: ^OB_Manager
 
 
 engine_error_code :: proc(err: ORDER_ERROR) -> i32 {
@@ -46,27 +50,47 @@ engine_error_code :: proc(err: ORDER_ERROR) -> i32 {
 @(export)
 engine_init :: proc "c" () {
 	context = runtime.default_context()
-	if engine_lob == nil {
-		engine_lob = new_lob()
+	if engine_books == nil {
+		engine_books = new_ob_manager()
 		return
 	}
 
-	reset_lob(engine_lob)
+	reset_books(engine_books)
 }
 
 @(export)
 engine_reset :: proc "c" () {
 	context = runtime.default_context()
-	if engine_lob == nil {
-		engine_lob = new_lob()
+	if engine_books == nil {
+		engine_books = new_ob_manager()
 		return
 	}
 
-	reset_lob(engine_lob)
+	reset_books(engine_books)
+}
+
+@(export)
+engine_create_book :: proc "c" (book_id: u64) -> i32 {
+	context = runtime.default_context()
+
+	if book_id == 0 {
+		return ENGINE_ERR_INVALID_BOOK_ID
+	}
+
+	if engine_books == nil {
+		engine_books = new_ob_manager()
+	}
+
+	if !create_book(engine_books, book_id) {
+		return ENGINE_ERR_DUPLICATE_BOOK_ID
+	}
+
+	return ENGINE_OK
 }
 
 @(export)
 engine_place_order :: proc "c" (
+	book_id: u64,
 	id: u64,
 	user: u64,
 	price: i64,
@@ -77,8 +101,17 @@ engine_place_order :: proc "c" (
 ) -> i32 {
 	context = runtime.default_context()
 
+	if engine_books == nil {
+		return ENGINE_ERR_BOOK_NOT_FOUND
+	}
+
+	lob := book_at(engine_books, book_id)
+	if lob == nil {
+		return ENGINE_ERR_BOOK_NOT_FOUND
+	}
+
 	err := place_order(
-		engine_lob,
+		lob,
 		id,
 		user,
 		price,
@@ -95,14 +128,19 @@ engine_place_order :: proc "c" (
 }
 
 @(export)
-engine_cancel_order :: proc "c" (id: u64) -> i32 {
+engine_cancel_order :: proc "c" (book_id: u64, id: u64) -> i32 {
 	context = runtime.default_context()
 
-	if engine_lob == nil {
-		return ENGINE_ERR_ORDER_NOT_FOUND
+	if engine_books == nil {
+		return ENGINE_ERR_BOOK_NOT_FOUND
 	}
 
-	if cancel_order(engine_lob, id) {
+	lob := book_at(engine_books, book_id)
+	if lob == nil {
+		return ENGINE_ERR_BOOK_NOT_FOUND
+	}
+
+	if cancel_order(lob, id) {
 		return ENGINE_OK
 	}
 

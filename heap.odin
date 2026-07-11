@@ -5,7 +5,7 @@ MinHeap :: struct {
 	length: int,
 }
 
-add_ask_price :: proc(heap: ^MinHeap, level: ^PriceLevel) {
+add_ask_price :: proc(heap: ^MinHeap, level: ^PriceLevel) #no_bounds_check {
 	if heap.length >= PRICE_LEVEL_COUNT {
 		return
 	}
@@ -27,7 +27,7 @@ add_ask_price :: proc(heap: ^MinHeap, level: ^PriceLevel) {
 	}
 }
 
-best_ask_level :: proc(h: ^MinHeap) -> ^PriceLevel {
+best_ask_level :: #force_inline proc(h: ^MinHeap) -> ^PriceLevel #no_bounds_check {
 	if h.length == 0 {
 		return nil
 	}
@@ -35,7 +35,7 @@ best_ask_level :: proc(h: ^MinHeap) -> ^PriceLevel {
 	return h.prices[0]
 }
 
-remove_best_ask :: proc(heap: ^MinHeap) {
+remove_best_ask :: proc(heap: ^MinHeap) #no_bounds_check {
 	if heap.length == 0 {
 		return
 	}
@@ -78,7 +78,7 @@ MaxHeap :: struct {
 	length: int,
 }
 
-add_bid_price :: proc(heap: ^MaxHeap, level: ^PriceLevel) {
+add_bid_price :: proc(heap: ^MaxHeap, level: ^PriceLevel) #no_bounds_check {
 	if heap.length >= PRICE_LEVEL_COUNT {
 		return
 	}
@@ -100,7 +100,7 @@ add_bid_price :: proc(heap: ^MaxHeap, level: ^PriceLevel) {
 
 }
 
-best_bid_level :: proc(h: ^MaxHeap) -> ^PriceLevel {
+best_bid_level :: #force_inline proc(h: ^MaxHeap) -> ^PriceLevel #no_bounds_check {
 	if h.length == 0 {
 		return nil
 	}
@@ -108,7 +108,7 @@ best_bid_level :: proc(h: ^MaxHeap) -> ^PriceLevel {
 	return h.prices[0]
 }
 
-remove_best_bid :: proc(heap: ^MaxHeap) {
+remove_best_bid :: proc(heap: ^MaxHeap) #no_bounds_check {
 	if heap.length == 0 {
 		return
 	}

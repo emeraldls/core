@@ -18,6 +18,7 @@ const (
 type RecordType string
 
 const (
+	RecordCreateBook  RecordType = "create_book"
 	RecordPlaceOrder  RecordType = "place_order"
 	RecordCancelOrder RecordType = "cancel_order"
 	RecordTrade       RecordType = "trade"
@@ -28,6 +29,8 @@ type Record struct {
 	Timestamp int64      `json:"ts"`
 	Type      RecordType `json:"type"`
 
+	BookID     uint64 `json:"book_id,omitempty"`
+	MarketID   string `json:"market_id,omitempty"`
 	OrderID    uint64 `json:"order_id,omitempty"`
 	UserID     uint64 `json:"user_id,omitempty"`
 	ClOrdID    string `json:"cl_ord_id,omitempty"`

@@ -101,6 +101,7 @@ normalize_order :: proc(
 }
 
 Trade :: struct {
+	book_id:    u64,
 	price:      i64,
 	size:       u64,
 	maker_user: u64,

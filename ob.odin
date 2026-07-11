@@ -1,5 +1,7 @@
 package main
 
+import "core:mem"
+
 BINARY_SIDE :: enum {
 	YES,
 	NO,
@@ -19,6 +21,7 @@ ORDER_TYPE :: enum {
 // a single orderbok handles both YES & No, at each level, the equivalent now in uI is just 1-yes
 
 LOB :: struct {
+	book_id:           u64,
 	ask_levels:        [PRICE_LEVEL_COUNT]PriceLevel,
 	bid_levels:        [PRICE_LEVEL_COUNT]PriceLevel,
 	ask:               MinHeap,
@@ -30,8 +33,9 @@ LOB :: struct {
 	order_index:       [ORDER_INDEX_CAPACITY]OrderIndexEntry,
 }
 
-new_lob :: proc() -> ^LOB {
+new_lob :: proc(book_id: u64 = 0) -> ^LOB {
 	lob := new(LOB)
+	lob.book_id = book_id
 
 	return lob
 }
@@ -41,14 +45,16 @@ reset_lob :: proc(lob: ^LOB) {
 		return
 	}
 
-	lob^ = LOB{}
+	book_id := lob.book_id
+	mem.zero_item(lob)
+	lob.book_id = book_id
 }
 
-ask_level_at :: proc(lob: ^LOB, price: i64) -> ^PriceLevel {
+ask_level_at :: #force_inline proc(lob: ^LOB, price: i64) -> ^PriceLevel #no_bounds_check {
 	return &lob.ask_levels[int(price)]
 }
 
-bid_level_at :: proc(lob: ^LOB, price: i64) -> ^PriceLevel {
+bid_level_at :: #force_inline proc(lob: ^LOB, price: i64) -> ^PriceLevel #no_bounds_check {
 	return &lob.bid_levels[int(price)]
 }
 
@@ -233,7 +239,8 @@ match_price_level :: proc(lob: ^LOB, incoming: ^NormalizedOrder, level: ^PriceLe
 		maker_user := resting.user
 		taker_user := incoming.user
 
-		trade := Trade {
+		event := TradeEvent {
+			book_id    = lob.book_id,
 			price      = level.price,
 			size       = fill_size,
 			maker_user = maker_user,
@@ -242,7 +249,7 @@ match_price_level :: proc(lob: ^LOB, incoming: ^NormalizedOrder, level: ^PriceLe
 			taker_oid  = incoming.id,
 		}
 
-		handle_trade_executed(trade)
+		handle_trade_executed(&event)
 
 		incoming.size -= fill_size
 		resting.size -= fill_size
@@ -258,15 +265,6 @@ match_price_level :: proc(lob: ^LOB, incoming: ^NormalizedOrder, level: ^PriceLe
 
 // push to relayer, execution engine
 //TODO: think -> should i produce fills for both legs(Buyer & Seller), or i produce matched trade instead
-handle_trade_executed :: proc(trade: Trade) {
-	event := TradeEvent {
-		price      = trade.price,
-		size       = trade.size,
-		maker_user = trade.maker_user,
-		taker_user = trade.taker_user,
-		maker_oid  = trade.maker_oid,
-		taker_oid  = trade.taker_oid,
-	}
-
-	go_handle_trade_executed(rawptr(&event), size_of(TradeEvent))
+handle_trade_executed :: #force_inline proc(event: ^TradeEvent) {
+	go_handle_trade_executed(rawptr(event), size_of(TradeEvent))
 }

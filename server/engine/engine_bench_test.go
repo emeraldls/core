@@ -13,6 +13,7 @@ const (
 	benchmarkBookResetEvery = 200_000
 	benchmarkWalkBasePrice  = 10_000
 	benchmarkWalkPriceSpan  = 80_000
+	benchmarkMarketID       = "benchmark-market"
 )
 
 func benchmarkWasmPath() string {
@@ -26,6 +27,13 @@ func startBenchmarkEngine(b *testing.B, ctx context.Context, onTrade func(TradeE
 	engine, err := Start(ctx, benchmarkWasmPath(), onTrade)
 	if err != nil {
 		b.Fatal(err)
+	}
+	if bookID, code, err := engine.CreateBook(ctx, benchmarkMarketID); err != nil {
+		b.Fatal(err)
+	} else if code != 0 {
+		b.Fatalf("create benchmark book failed: %d", code)
+	} else if bookID != 1 {
+		b.Fatalf("unexpected benchmark book id: got %d want 1", bookID)
 	}
 	b.Cleanup(func() {
 		if err := engine.Close(ctx); err != nil {
@@ -118,7 +126,7 @@ func preloadBenchmarkWalkSells(
 func cancelBenchmarkOrder(b *testing.B, ctx context.Context, engine *Engine, id uint64) {
 	b.Helper()
 
-	code, err := engine.CancelOrder(ctx, id)
+	code, err := engine.CancelOrder(ctx, 1, id)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -141,7 +149,7 @@ func placeBenchmarkOrder(
 ) {
 	b.Helper()
 
-	code, err := engine.PlaceOrder(ctx, id, user, price, size, side, binarySide, orderType)
+	code, err := engine.PlaceOrder(ctx, 1, id, user, price, size, side, binarySide, orderType)
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -12,11 +12,11 @@ OrderIndexEntry :: struct {
 	state: OrderIndexState,
 }
 
-order_index_hash :: proc(id: u64) -> int {
+order_index_hash :: #force_inline proc(id: u64) -> int {
 	return int(id & u64(ORDER_INDEX_CAPACITY - 1))
 }
 
-order_index_get :: proc(lob: ^LOB, id: u64) -> (^Node, bool) {
+order_index_get :: proc(lob: ^LOB, id: u64) -> (^Node, bool) #no_bounds_check {
 	idx := order_index_hash(id)
 
 	for probe := 0; probe < ORDER_INDEX_CAPACITY; probe += 1 {
@@ -37,7 +37,7 @@ order_index_get :: proc(lob: ^LOB, id: u64) -> (^Node, bool) {
 	return nil, false
 }
 
-order_index_put :: proc(lob: ^LOB, id: u64, node: ^Node) -> bool {
+order_index_put :: proc(lob: ^LOB, id: u64, node: ^Node) -> bool #no_bounds_check {
 	idx := order_index_hash(id)
 	first_deleted := -1
 
@@ -77,7 +77,7 @@ order_index_put :: proc(lob: ^LOB, id: u64, node: ^Node) -> bool {
 	return false
 }
 
-order_index_delete :: proc(lob: ^LOB, id: u64) -> bool {
+order_index_delete :: proc(lob: ^LOB, id: u64) -> bool #no_bounds_check {
 	idx := order_index_hash(id)
 
 	for probe := 0; probe < ORDER_INDEX_CAPACITY; probe += 1 {
@@ -100,7 +100,7 @@ order_index_delete :: proc(lob: ^LOB, id: u64) -> bool {
 	return false
 }
 
-alloc_order_node :: proc(lob: ^LOB, order: Order, level: ^PriceLevel) -> ^Node {
+alloc_order_node :: proc(lob: ^LOB, order: Order, level: ^PriceLevel) -> ^Node #no_bounds_check {
 	idx := 0
 	if lob.free_node_count > 0 {
 		lob.free_node_count -= 1
@@ -123,7 +123,7 @@ alloc_order_node :: proc(lob: ^LOB, order: Order, level: ^PriceLevel) -> ^Node {
 	return node
 }
 
-release_order_node :: proc(lob: ^LOB, node: ^Node) {
+release_order_node :: proc(lob: ^LOB, node: ^Node) #no_bounds_check {
 	if node == nil {
 		return
 	}

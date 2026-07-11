@@ -10,6 +10,7 @@ import (
 func (e *Engine) addEventIds(raw RawTradeEvent) TradeEvent {
 	tradeID := e.ids.NewTradeID()
 	return TradeEvent{
+		BookID:       raw.BookID,
 		TradeID:      tradeID,
 		TrdMatchID:   tradeID,
 		MakerExecID:  e.ids.NewExecID(),
