@@ -9,10 +9,10 @@ import (
 )
 
 const (
-	benchmarkOrderSize      uint64 = 1
-	benchmarkBookResetEvery        = 200_000
-	benchmarkWalkBasePrice         = 10_000
-	benchmarkWalkPriceSpan         = 80_000
+	benchmarkOrderSize      = 1
+	benchmarkBookResetEvery = 200_000
+	benchmarkWalkBasePrice  = 10_000
+	benchmarkWalkPriceSpan  = 80_000
 )
 
 func benchmarkWasmPath() string {
@@ -21,6 +21,7 @@ func benchmarkWasmPath() string {
 
 func startBenchmarkEngine(b *testing.B, ctx context.Context, onTrade func(TradeEvent)) *Engine {
 	b.Helper()
+	b.Setenv(JournalDirEnv, b.TempDir())
 
 	engine, err := Start(ctx, benchmarkWasmPath(), onTrade)
 	if err != nil {

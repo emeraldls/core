@@ -19,12 +19,10 @@ ORDER_TYPE :: enum {
 // a single orderbok handles both YES & No, at each level, the equivalent now in uI is just 1-yes
 
 LOB :: struct {
-	ask_levels: [PRICE_LEVEL_COUNT]PriceLevel,
-	bid_levels: [PRICE_LEVEL_COUNT]PriceLevel,
-
-	ask: MinHeap,
-	bid: MaxHeap,
-
+	ask_levels:        [PRICE_LEVEL_COUNT]PriceLevel,
+	bid_levels:        [PRICE_LEVEL_COUNT]PriceLevel,
+	ask:               MinHeap,
+	bid:               MaxHeap,
 	nodes:             [MAX_RESTING_ORDERS]Node,
 	next_node_idx:     int,
 	free_node_indices: [MAX_RESTING_ORDERS]int,
@@ -69,11 +67,11 @@ place_order :: proc(
 	}
 
 	main_order := Order {
-		id = id,
+		id    = id,
 		price = price,
-		size = size,
-		user = user,
-		side = side,
+		size  = size,
+		user  = user,
+		side  = side,
 	}
 	order, err := normalize_order(main_order, binary_side)
 
@@ -259,6 +257,16 @@ match_price_level :: proc(lob: ^LOB, incoming: ^NormalizedOrder, level: ^PriceLe
 }
 
 // push to relayer, execution engine
+//TODO: think -> should i produce fills for both legs(Buyer & Seller), or i produce matched trade instead
 handle_trade_executed :: proc(trade: Trade) {
-	engine_emit_trade(trade)
+	event := TradeEvent {
+		price      = trade.price,
+		size       = trade.size,
+		maker_user = trade.maker_user,
+		taker_user = trade.taker_user,
+		maker_oid  = trade.maker_oid,
+		taker_oid  = trade.taker_oid,
+	}
+
+	go_handle_trade_executed(rawptr(&event), size_of(TradeEvent))
 }

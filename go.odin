@@ -21,18 +21,6 @@ TradeEvent :: struct {
 
 engine_lob: ^LOB
 
-engine_emit_trade :: proc(trade: Trade) {
-	event := TradeEvent {
-		price      = trade.price,
-		size       = trade.size,
-		maker_user = trade.maker_user,
-		taker_user = trade.taker_user,
-		maker_oid  = trade.maker_oid,
-		taker_oid  = trade.taker_oid,
-	}
-
-	go_handle_trade_executed(rawptr(&event), size_of(TradeEvent))
-}
 
 engine_error_code :: proc(err: ORDER_ERROR) -> i32 {
 	if err == nil {
