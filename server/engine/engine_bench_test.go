@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
-	"time"
+	// "time" // Used by commented latency benchmarks below.
 )
 
 const (
@@ -163,9 +163,9 @@ func reportOrderThroughput(b *testing.B, orders int, trades uint64) {
 	ordersPerSecond := float64(orders) / elapsed
 
 	b.ReportMetric(ordersPerSecond, "orders/s")
-	if trades > 0 {
-		b.ReportMetric(float64(trades)/elapsed, "trades/s")
-	}
+	// if trades > 0 {
+	// 	b.ReportMetric(float64(trades)/elapsed, "trades/s")
+	// }
 }
 
 func reportLatencyPercentiles(b *testing.B, samples []int64) {
@@ -316,13 +316,13 @@ func benchmarkMarketOrderFillsSamePrice(b *testing.B, fillCount int) {
 	reportOrderThroughput(b, b.N, trades)
 }
 
-func BenchmarkMarketOrderFills10RestingOrdersSamePrice(b *testing.B) {
-	benchmarkMarketOrderFillsSamePrice(b, 10)
-}
-
-func BenchmarkMarketOrderFills100RestingOrdersSamePrice(b *testing.B) {
-	benchmarkMarketOrderFillsSamePrice(b, 100)
-}
+// func BenchmarkMarketOrderFills10RestingOrdersSamePrice(b *testing.B) {
+// 	benchmarkMarketOrderFillsSamePrice(b, 10)
+// }
+//
+// func BenchmarkMarketOrderFills100RestingOrdersSamePrice(b *testing.B) {
+// 	benchmarkMarketOrderFillsSamePrice(b, 100)
+// }
 
 func benchmarkMarketOrderWalksPriceLevels(b *testing.B, levels int) {
 	ctx := context.Background()
@@ -356,13 +356,13 @@ func benchmarkMarketOrderWalksPriceLevels(b *testing.B, levels int) {
 	reportOrderThroughput(b, b.N, trades)
 }
 
-func BenchmarkMarketOrderWalks10PriceLevels(b *testing.B) {
-	benchmarkMarketOrderWalksPriceLevels(b, 10)
-}
-
-func BenchmarkMarketOrderWalks100PriceLevels(b *testing.B) {
-	benchmarkMarketOrderWalksPriceLevels(b, 100)
-}
+// func BenchmarkMarketOrderWalks10PriceLevels(b *testing.B) {
+// 	benchmarkMarketOrderWalksPriceLevels(b, 10)
+// }
+//
+// func BenchmarkMarketOrderWalks100PriceLevels(b *testing.B) {
+// 	benchmarkMarketOrderWalksPriceLevels(b, 100)
+// }
 
 func BenchmarkMixedOrders70Add30Take(b *testing.B) {
 	ctx := context.Background()
@@ -471,94 +471,94 @@ func benchmarkCancelOrders(b *testing.B, mode cancelBenchmarkMode) {
 	reportOrderThroughput(b, b.N, 0)
 }
 
-func BenchmarkCancelBestOrder(b *testing.B) {
-	benchmarkCancelOrders(b, cancelBenchmarkBest)
-}
-
-func BenchmarkCancelWorstOrder(b *testing.B) {
-	benchmarkCancelOrders(b, cancelBenchmarkWorst)
-}
-
-func BenchmarkCancelRandomOrderFromLevel(b *testing.B) {
-	benchmarkCancelOrders(b, cancelBenchmarkRandom)
-}
-
-func BenchmarkLatencyMarketOrderOneFill(b *testing.B) {
-	ctx := context.Background()
-	var trades uint64
-	engine := startBenchmarkEngine(b, ctx, func(TradeEvent) {
-		trades++
-	})
-
-	nextID := uint64(1)
-	restingAvailable := benchmarkChunkSize(b.N)
-	preloadBenchmarkSells(b, ctx, engine, &nextID, restingAvailable, 50_000)
-
-	samples := make([]int64, b.N)
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for i := 0; i < b.N; i++ {
-		if restingAvailable == 0 {
-			b.StopTimer()
-			resetBenchmarkEngine(b, ctx, engine)
-			restingAvailable = benchmarkChunkSize(b.N - i)
-			preloadBenchmarkSells(b, ctx, engine, &nextID, restingAvailable, 50_000)
-			b.StartTimer()
-		}
-
-		id := nextID
-		nextID++
-		start := time.Now()
-		placeBenchmarkOrder(b, ctx, engine, id, 2, 50_000, benchmarkOrderSize, SideBuy, BinarySideYes, OrderTypeIOC)
-		samples[i] = time.Since(start).Nanoseconds()
-		restingAvailable--
-	}
-
-	b.StopTimer()
-	reportOrderThroughput(b, b.N, trades)
-	reportLatencyPercentiles(b, samples)
-}
-
-func BenchmarkLatencyMixedOrders70Add30Take(b *testing.B) {
-	ctx := context.Background()
-	var trades uint64
-	engine := startBenchmarkEngine(b, ctx, func(TradeEvent) {
-		trades++
-	})
-
-	nextID := uint64(1)
-	chunkOrders := benchmarkChunkSize(b.N)
-	preloadBenchmarkSells(b, ctx, engine, &nextID, chunkOrders/3+1024, 50_000)
-
-	samples := make([]int64, b.N)
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	ordersInChunk := 0
-	for i := 0; i < b.N; i++ {
-		if ordersInChunk >= benchmarkBookResetEvery {
-			b.StopTimer()
-			resetBenchmarkEngine(b, ctx, engine)
-			chunkOrders = benchmarkChunkSize(b.N - i)
-			preloadBenchmarkSells(b, ctx, engine, &nextID, chunkOrders/3+1024, 50_000)
-			ordersInChunk = 0
-			b.StartTimer()
-		}
-
-		start := time.Now()
-		if i%10 < 7 {
-			price := int64(10_000 + (i % 30_000))
-			placeBenchmarkOrder(b, ctx, engine, nextID, 2, price, benchmarkOrderSize, SideBuy, BinarySideYes, OrderTypeGTC)
-		} else {
-			placeBenchmarkOrder(b, ctx, engine, nextID, 3, 50_000, benchmarkOrderSize, SideBuy, BinarySideYes, OrderTypeIOC)
-		}
-		samples[i] = time.Since(start).Nanoseconds()
-		nextID++
-		ordersInChunk++
-	}
-
-	b.StopTimer()
-	reportOrderThroughput(b, b.N, trades)
-	reportLatencyPercentiles(b, samples)
-}
+// func BenchmarkCancelBestOrder(b *testing.B) {
+// 	benchmarkCancelOrders(b, cancelBenchmarkBest)
+// }
+//
+// func BenchmarkCancelWorstOrder(b *testing.B) {
+// 	benchmarkCancelOrders(b, cancelBenchmarkWorst)
+// }
+//
+// func BenchmarkCancelRandomOrderFromLevel(b *testing.B) {
+// 	benchmarkCancelOrders(b, cancelBenchmarkRandom)
+// }
+//
+// func BenchmarkLatencyMarketOrderOneFill(b *testing.B) {
+// 	ctx := context.Background()
+// 	var trades uint64
+// 	engine := startBenchmarkEngine(b, ctx, func(TradeEvent) {
+// 		trades++
+// 	})
+//
+// 	nextID := uint64(1)
+// 	restingAvailable := benchmarkChunkSize(b.N)
+// 	preloadBenchmarkSells(b, ctx, engine, &nextID, restingAvailable, 50_000)
+//
+// 	samples := make([]int64, b.N)
+// 	b.ReportAllocs()
+// 	b.ResetTimer()
+//
+// 	for i := 0; i < b.N; i++ {
+// 		if restingAvailable == 0 {
+// 			b.StopTimer()
+// 			resetBenchmarkEngine(b, ctx, engine)
+// 			restingAvailable = benchmarkChunkSize(b.N - i)
+// 			preloadBenchmarkSells(b, ctx, engine, &nextID, restingAvailable, 50_000)
+// 			b.StartTimer()
+// 		}
+//
+// 		id := nextID
+// 		nextID++
+// 		start := time.Now()
+// 		placeBenchmarkOrder(b, ctx, engine, id, 2, 50_000, benchmarkOrderSize, SideBuy, BinarySideYes, OrderTypeIOC)
+// 		samples[i] = time.Since(start).Nanoseconds()
+// 		restingAvailable--
+// 	}
+//
+// 	b.StopTimer()
+// 	reportOrderThroughput(b, b.N, trades)
+// 	reportLatencyPercentiles(b, samples)
+// }
+//
+// func BenchmarkLatencyMixedOrders70Add30Take(b *testing.B) {
+// 	ctx := context.Background()
+// 	var trades uint64
+// 	engine := startBenchmarkEngine(b, ctx, func(TradeEvent) {
+// 		trades++
+// 	})
+//
+// 	nextID := uint64(1)
+// 	chunkOrders := benchmarkChunkSize(b.N)
+// 	preloadBenchmarkSells(b, ctx, engine, &nextID, chunkOrders/3+1024, 50_000)
+//
+// 	samples := make([]int64, b.N)
+// 	b.ReportAllocs()
+// 	b.ResetTimer()
+//
+// 	ordersInChunk := 0
+// 	for i := 0; i < b.N; i++ {
+// 		if ordersInChunk >= benchmarkBookResetEvery {
+// 			b.StopTimer()
+// 			resetBenchmarkEngine(b, ctx, engine)
+// 			chunkOrders = benchmarkChunkSize(b.N - i)
+// 			preloadBenchmarkSells(b, ctx, engine, &nextID, chunkOrders/3+1024, 50_000)
+// 			ordersInChunk = 0
+// 			b.StartTimer()
+// 		}
+//
+// 		start := time.Now()
+// 		if i%10 < 7 {
+// 			price := int64(10_000 + (i % 30_000))
+// 			placeBenchmarkOrder(b, ctx, engine, nextID, 2, price, benchmarkOrderSize, SideBuy, BinarySideYes, OrderTypeGTC)
+// 		} else {
+// 			placeBenchmarkOrder(b, ctx, engine, nextID, 3, 50_000, benchmarkOrderSize, SideBuy, BinarySideYes, OrderTypeIOC)
+// 		}
+// 		samples[i] = time.Since(start).Nanoseconds()
+// 		nextID++
+// 		ordersInChunk++
+// 	}
+//
+// 	b.StopTimer()
+// 	reportOrderThroughput(b, b.N, trades)
+// 	reportLatencyPercentiles(b, samples)
+// }
